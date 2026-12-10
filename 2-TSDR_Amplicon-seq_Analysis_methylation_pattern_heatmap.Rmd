@@ -1,0 +1,302 @@
+---
+title: "2.TSDR_Amplicon-seq_make_the_methylation_pattern_heapmap"
+author:  "Mingxing Yang"
+date: "2026-12-10"
+output: 
+  bookdown::html_document2:
+    theme: readable
+    highlight: haddock
+    toc: true
+    toc_depth: 3
+    number_sections: true
+  fig_caption: TURE
+editor_options: 
+  chunk_output_type: console
+---
+---
+
+
+<style type="text/css">
+
+body,td {
+ font-size:18px;
+}
+code.r {
+ font-size:16px;
+}
+pre {
+ font-size:16px
+}
+</style>
+
+```{r setup, , include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, fig.cap = " ",message = FALSE, warning = FALSE)
+```
+
+This code was written with reference to Marcel Finke's code [The PhD student in BIH - AG Julia Polánsky-Biskup]
+
+## load the packages
+
+```{r}
+library(tidyverse)
+library(pheatmap)
+library(RColorBrewer)
+library(reshape2)
+```
+
+### read in the predefined CpG ID
+
+```{r}
+cpg <- read.csv("TSDR_bisulfite_amplicon_CpG_id.csv", header = F )
+colnames(cpg) <- c("chr", "start", "end")
+cpg$newCPG <- paste(cpg$chr, cpg$start, sep = "_")
+```
+
+## read in the single read data into a list
+
+```{r}
+filelist = list.files(pattern = "*1_bismark_bt2_pe.txt")
+
+#assuming tab separated values with a header    
+list.my = lapply(filelist, function(x)read.table(x, header=F, skip =1))  # all the data is in a list
+
+```
+
+## new column names
+
+```{r}
+for (i in 1:length(list.my)){
+  colnames(list.my[[i]]) <- c("read", "strand", "chr", "CpG", "methyl") 
+}
+```
+
+## Element names in the list
+
+```{r}
+sample.name <- str_split_fixed(filelist, "_", n=8)[,3]
+names(list.my) <- sample.name
+```
+
+
+## subsetting the target CpGs and adding a new column of categerical variable, methylated or not 
+
+```{r}
+for (i in 1:length(list.my)){
+  keep <- list.my[[i]]$CpG %in% cpg$start
+    # table(keep)
+  list.my[[i]] <- list.my[[i]][keep,]
+  list.my[[i]]$newCPG <- paste(list.my[[i]]$chr, list.my[[i]]$CpG, sep="_")
+  list.my[[i]]$meth <- ifelse(list.my[[i]]$methyl=="Z", 1, 0)
+}
+```
+
+## long format data to wide format data for pheatmap
+
+```{r}
+list.wide <- list()
+list.wide.2 <- list()
+
+for (i in 1:length(list.my)){
+  list.wide[[i]] <- dcast(list.my[[i]], read ~ newCPG, value.var = "meth")
+  list.wide[[i]] <- column_to_rownames(list.wide[[i]], "read")
+  list.wide[[i]] <- list.wide[[i]][,cpg$newCPG]
+  list.wide.2[[i]] <- arrange(list.wide[[i]], desc(rowMeans(list.wide[[i]], na.rm =T)))
+} 
+
+```
+
+### only keep the rows (reads) with < 3 NA
+
+```{r}
+
+for (i in 1:length(list.wide.2)){
+  list.wide.2[[i]] <- list.wide.2[[i]][rowSums(is.na(list.wide.2[[i]])) <= 3, ]
+} 
+
+```
+
+
+## pheatmap printed in the report
+
+```{r }
+for (i in 1:length(list.my)){
+  pheatmap(list.wide.2[[i]],
+           # main = set.name,
+           #color = colorRampPalette(rev(brewer.pal(n = 7, name = "RdBu")))(5),
+           color = c( "#2166AC", "#B2182B"),
+           legend_breaks = 0:1,
+           legend_labels = c("Unmethylated", "Methylated"),
+           show_rownames = F, 
+           show_colnames = T,
+           cluster_rows = F,
+           cluster_cols = F,
+           fontsize = 8
+  )
+} 
+
+```
+
+## save the pheatmaps in the directory
+
+```{r}
+# save funtion
+save_pheatmap_png <- function(x, filename, width=1100, height=1000, res = 300) {
+  png(filename, width = width, height = height, res = res)
+  grid::grid.newpage()
+  grid::grid.draw(x$gtable)
+  dev.off()
+}
+
+# to store the pheatmaps
+my_heatmap <- list()
+
+# pheatmap
+for (i in 1:length(list.my)){ 
+  my_heatmap[[i]] <- pheatmap(list.wide.2[[i]],
+                         # main = set.name,
+                         color = c( "#2166AC", "#B2182B"),
+                         legend_breaks = 0:1,
+                         legend_labels = c("Unmethylated", "Methylated"),
+                         show_rownames = F, 
+                         show_colnames = T,
+                         cluster_rows = F,
+                         cluster_cols = F,
+                         fontsize = 6
+                         #cellwidth = 20, 
+                         #cellheight = 20,
+                         #clustering_distance_rows = "euclidean",
+                         #clustering_distance_cols = "euclidean",
+                         #clustering_method= "ward.D2"
+                         # gaps_col = c(3,7,10),
+                         #gaps_row = c(41,53,59),
+                         # annotation_col=annotation_col
+  )
+
+# save the heatmap in the directory  
+save_pheatmap_png(my_heatmap[[i]], paste(sample.name[i], ".png"))
+
+}
+```
+
+
+
+```{r}
+sessionInfo()
+```
+
+
+
+
+```{r}
+
+```
+
+
+
+```{r}
+
+```
+
+
+
+
+
+```{r}
+
+```
+
+
+
+```{r}
+
+```
+
+
+
+
+```{r}
+
+```
+
+
+
+
+```{r}
+
+```
+
+
+
+```{r}
+
+```
+
+
+
+
+
+```{r}
+
+```
+
+
+
+```{r}
+
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+```{r}
+sessionInfo()
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
