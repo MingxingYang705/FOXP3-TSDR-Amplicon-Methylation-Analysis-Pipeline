@@ -1,137 +1,127 @@
-# FOXP3 TSDR Amplicon Methylation Pipeline
+# FOXP3 TSDR Amplicon Methylation Analysis Pipeline (Snakemake)
 
-[![Snakemake](https://shields.io≥7.0-brightgreen.svg)](https://readthedocs.io)
-[![Bioinformatics](https://shields.io)]()
+> **What's New in v2.0.0:** Fully consolidated into a **single-file, end-to-end Snakemake workflow**. Downstream R analyses (methylation/coverage/conversion rate calculation, single-read methylation pattern heatmaps, and female X-inactivation sex correction) are now seamlessly embedded as automated Snakemake rules outputting directly to `results/`.
 
-An automated **Snakemake** workflow and downstream **R Markdown** analysis suite for targeted amplicon bisulfite sequencing to quantify DNA methylation at the **Treg-Specific Demethylated Region (TSDR)** of the ***FOXP3*** gene.
-
-The pipeline automates quality control, adapter trimming, Bismark alignment (`chrX`), methylation calling, file aggregation, and downstream quantification, single-read pattern visualization, and X-inactivation sex correction.
+An automated, end-to-end Snakemake workflow for targeted amplicon bisulfite sequencing to quantify DNA methylation at the **Treg-Specific Demethylated Region (TSDR)** of the ***FOXP3*** gene. The pipeline handles raw read QC, adapter trimming, Bismark alignment (against `chrX`), methylation extraction, single-read heatmap generation, and sex-adjusted methylation calculation in one execution.
 
 ---
 
 ## 🧬 Biological Background: *FOXP3* & TSDR
 
-* **Master Regulator of Tregs:** The *FOXP3* gene (located on `chrX`) encodes the forkhead box P3 transcription factor, essential for the development and immunosuppressive function of regulatory T cells (Tregs).
-* **Epigenetic Role of the TSDR:** The **Treg-Specific Demethylated Region (TSDR / CNS2)** is a conserved CpG-rich intronic enhancer within *FOXP3*:
-  * **Thymic-derived Tregs (tTregs):** Completely **demethylated**, enabling stable *FOXP3* expression and suppressive function.
-  * **Conventional T cells (Tconvs) & unstable iTregs:** Heavily **methylated**, silencing stable enhancer activity.
-* **Clinical & Analytical Relevance:** Quantifying TSDR demethylation at both bulk CpG and single-read (`CpG_OT`) resolution serves as the gold-standard epigenetic biomarker to accurately enumerate stable Tregs.
-  > **Note on Sex Differences:** Because *FOXP3* is X-linked, random X-chromosome inactivation in female cells yields ~50% baseline TSDR demethylation in pure Tregs (compared to ~100% in male Tregs), requiring sex-based correction for female samples.
+* **Master Regulator of Regulatory T Cells (Tregs):** The *FOXP3* gene, located on the X chromosome (`chrX`), encodes the forkhead box P3 transcription factor, essential for the development, maintenance, and immunosuppressive function of CD4+CD25+ regulatory T cells (Tregs).
+* **Epigenetic Marker of Treg Stability:** The **TSDR** (also known as CNS2, Conserved Non-coding Sequence 2) is an evolutionarily conserved CpG-rich intronic enhancer within the *FOXP3* locus.
+  * In stable, thymic-derived Tregs, the TSDR is **completely demethylated**, allowing continuous transcription factor binding and stable *FOXP3* expression.
+  * In conventional effector T cells (Tconvs), transiently activated T cells, or unstable *in vitro*-induced Tregs (iTregs), the TSDR remains **heavily methylated**.
+* **X-Inactivation Correction:** Because *FOXP3* is X-linked, random X-chromosome inactivation in female samples results in ~50% baseline methylation in Tregs. This pipeline automatically adjusts female methylation values based on sample sex metadata.
+* **FOXP3 TSDR Amplicon-seq methylation quantification is the normal analysis in the Immuno-Epigenetics (Prof. Dr. Julia Polansky-Biskup), BIH Center for Regenerative Therapies (BCRT), Berlin Institute of Health (BIH)@Charité – Universitätsmedizin Berlin. 
 
 ---
 
-## 📋 Prerequisites
+## 📋 Prerequisites & Dependencies
 
-### Bioinformatics Pipeline (Conda Environment: `amplicon`)
+Create and activate a dedicated Conda environment containing both the bioinformatics CLI tools and required R packages:
 
-| Tool | Purpose |
-| :--- | :--- |
-| **Snakemake** (`>=7.0`) | Workflow management and parallel execution |
-| **FastQC** | Raw sequencing read quality control |
-| **Trim Galore** (`Cutadapt`) | Quality filtering (`Q30`, min length `50 bp`) & adapter trimming |
-| **Bismark** (`Bowtie2`) | Bisulfite-converted read alignment & methylation extraction |
-| **Samtools** | BAM sorting and indexing |
+### 1. Create Conda Environment & Install Bioinformatics Tools
+```bash
+conda create -n amplicon
+conda activate amplicon
+conda install -y -c bioconda -c conda-forge fastqc cutadapt multiqc trim-galore bowtie2 bismark samtools snakemake
+```
 
-### Downstream Statistical & Visualization Analysis
-* **R** (`>= 4.0`) & **RStudio** (with `rmarkdown` and required visualization packages)
+### 2. Install Required R Packages
+Ensure `R` is available in the environment along with the packages used by the embedded R rules:
+```bash
+conda install -y -c conda-forge r-base r-tidyverse r-pheatmap r-rcolorbrewer r-reshape2
+```
 
 ---
 
 ## 📁 Directory Structure
 
-### Input Setup
-Place `Snakefile` and paired-end FASTQ files (`*_R1_001.fastq.gz`, `*_R2_001.fastq.gz`) in your working directory, with the Bismark-indexed `chrX` reference genome located two levels up (`../../chrX`):
+### Before Running
+Place the `Snakefile`, all paired-end raw sequencing files (`*_R1_001.fastq.gz` and `*_R2_001.fastq.gz`), and the two metadata/reference CSV files (`TSDR_bisulfite_amplicon_CpG_id.csv` and `sex.csv`) in the same working directory. Ensure the Bismark-indexed `chrX` reference genome is located two levels up (`../../chrX`):
 
 ```text
-├── chrX/                          # Bismark-indexed chrX reference (hg38/mm10)
-└── project_dir/
-    ├── Snakefile                  # Main Snakemake workflow
-    ├── README.md                  # Documentation
-    ├── SampleA_R1_001.fastq.gz    # Raw Read 1
-    ├── SampleA_R2_001.fastq.gz    # Raw Read 2
+Amplicon/
+├── chrX/                                      # Bismark reference genome index folder for chrX (at ../../chrX)
+└── working_dir/
+    ├── Snakefile                              # Consolidated end-to-end Snakemake workflow
+    ├── README.md                              # Documentation
+    ├── TSDR_bisulfite_amplicon_CpG_id.csv     # Target TSDR CpG coordinates (chr, start, end; no header)
+    ├── sex.csv                                # Sample sex metadata for X-inactivation correction
+    ├── test-01_R1_001.fastq.gz                # Sample raw Read 1
+    ├── test-01_R2_001.fastq.gz                # Sample raw Read 2
     └── ...
 ```
 
-### Output Structure & File Formats
-```text
-project_dir/
-├── SampleA/                       # Per-sample intermediate files & FastQC reports
-├── cov/                           # CpG coverage files (*.bismark.cov)
-├── bam/                           # Sorted BAM & BAI files for IGV visualization
-├── singleread/                    # Single-read methylation calls (CpG_OT_*.txt) & pattern heatmaps
-└── cx/                            # Filtered CX reports (*_reduced.txt) & final methylation tables
-```
+### Required Metadata Files
+1. **`TSDR_bisulfite_amplicon_CpG_id.csv`**: A headerless 3-column CSV specifying target CpG sites (`chr`, `start`, `end`) used to filter and order columns in the single-read heatmaps.
+2. **`sex.csv`**: Sample metadata mapping sample IDs to biological sex (``male`/`female`, matching your `correct_against_sex` rule logic) to correct for female X-inactivation.
 
-| Output Directory | File Pattern | Key Columns / Description |
-| :--- | :--- | :--- |
-| `cov/` | `*.bismark.cov` | `<chr> <start> <end> <methylation_%> <count_M> <count_U>` |
-| `bam/` | `*.sort.bam(.bai)` | Coordinate-sorted alignments ready for **IGV** inspection |
-| `singleread/` | `CpG_OT_*.txt` | Read-level CpG methylation states (`Z` = methylated, `z` = unmethylated) for epiallele/co-methylation analysis |
-| `cx/` | `*_reduced.txt` | Standard Bismark CX report (`chr, pos, strand, count_M, count_U, context, trinuc`) + **Col 8 (`total_reads = count_M + count_U`)**, with `0`-coverage sites removed |
+### After Running
+Upon completion, the pipeline generates per-sample working folders, intermediate aggregated directories, and a final `results/` directory:
+
+```text
+working_dir/
+├── cov/                           # Uncompressed methylation coverage files (*.bismark.cov)
+├── bam/                           # Sorted and indexed BAM/BAI files (ready for IGV visualization)
+├── singleread/                    # Uncompressed single-read CpG_OT methylation calls
+├── cx/                            # Filtered CX reports removing zero-coverage sites (*_reduced.txt)
+└── results/                       # Final analytical tables and figures
+    ├── CpG_Meth.csv                                   # Raw CpG methylation percentage matrix (+ strand, cov > 100)
+    ├── CpG_cov.csv                                    # CpG read coverage depth matrix
+    ├── conversion.rate.csv                            # Bisulfite conversion efficiency (mean & SD from CHH context)
+    ├── CpG_Meth_all_corrected_against_sex.csv         # Sex-adjusted CpG methylation matrix
+    └── heatmaps/                                      # Single-read methylation pattern heatmaps per sample
+        ├── test-01.png
+        └── ...
+```
 
 ---
 
-## 🚀 Quick Start: Upstream Processing (Snakemake)
+## 🚀 Usage
 
-### 1. Activate Environment
+### 1. Activate the Conda Environment
 ```bash
 conda activate amplicon
 ```
 
-### 2. Dry-Run (Validate Workflow)
-Preview the execution plan and shell commands without running jobs:
+### 2. Dry-Run (Recommended)
+Verify sample detection, rule dependencies, and shell commands without executing jobs:
 ```bash
 snakemake -n -p
 ```
 
-### 3. Execute Pipeline
-Run the workflow across 8 CPU cores. Use `--resources bismark_slots=1` on shared/distributed file systems (e.g., CephFS, Lustre) to serialize I/O-intensive alignment jobs:
+### 3. Run the End-to-End Pipeline
+When running on a Linux cluster or distributed file system (such as CephFS), include `--resources bismark_slots=1` to serialize I/O-heavy alignment steps and prevent read-pair stream mismatches:
 ```bash
 snakemake --cores 8 --resources bismark_slots=1
 ```
 
 ---
 
-## 📊 Downstream Analysis (R Markdown)
+## ⚙️ Workflow Rules Overview
 
-After the Snakemake pipeline completes, run the following R Markdown scripts to generate methylation metrics, single-read heatmaps, and sex-corrected methylation values:
-
-### 4. Calculate Methylation, Coverage, and Conversion Rate
-Place and run `1-TSDR_Amplicon-seq_Analysis_methylation_cov_conversionRate_caculation.Rmd` inside the `cx/` folder.
-* **Outputs (in `cx/`):**
-  * `CpG_Meth.csv` — CpG methylation percentages across samples
-  * `CpG_cov.csv` — Sequencing read coverage per CpG site
-  * `conversion.rate.csv` — Bisulfite conversion efficiency per sample
-
-### 5. Single-Read Methylation Pattern Heatmaps *(Optional)*
-Place `TSDR_bisulfite_amplicon_CpG_id.csv` and `2-TSDR_Amplicon-seq_Analysis_methylation_pattern_heatmap.Rmd` inside the `singleread/` folder, then run the R Markdown script.
-* **Outputs (in `singleread/`):**
-  * Single-read methylation pattern heatmaps for each sample (illustrating the demethylation patterns sorted by methylation).
-
-### 6. X-Inactivation Sex Correction *(Optional)*
-In female samples, one X chromosome is active and the other is randomly inactivated (methylated), which masks true TSDR demethylation levels. To adjust for this X-inactivation effect:
-1. Create a `sex.csv` file containing your sample sex metadata (formatted according to `example_sex.csv`) and place it in the `cx/` folder.
-2. Place and run `3-TSDR_Amplicon-seq_Analysis_methylation_correction_against_sex.Rmd` inside the `cx/` folder.
-* **Output (in `cx/`):**
-  * `CpG_Meth_all_corrected_against_sex.csv` — Sex-adjusted CpG methylation percentages.
-
----
-
-## ⚙️ Snakemake Workflow Overview
-
-1. **`setup_sample_dir`**: Auto-detects sample prefixes from `*_R1_001.fastq.gz` and stages input files into per-sample folders.
+1. **`setup_sample_dir`**: Auto-detects sample prefixes from `*_R1_001.fastq.gz`, creates per-sample subdirectories, and copies raw FASTQ files.
 2. **`bismark_process`**:
-   * Runs `FastQC` on raw FASTQ files.
-   * Trims adapters and low-quality bases (`trim_galore -q 30 --length 50 --paired`).
-   * Decompresses trimmed reads and utilizes node-local `/tmp` scratch space for `Bismark` alignment (`--no_stream_converted`).
-   * Extracts cytosine methylation (`bismark_methylation_extractor --CX` & `coverage2cytosine --CX`).
-   * Sorts and indexes BAM files via `Samtools`.
-3. **`collect_cov` / `collect_bam` / `collect_singleread`**: Collects and decompresses target files into `cov/`, `bam/`, and `singleread/`.
-4. **`collect_and_filter_cx`**: Uncompresses `CX_report.txt`, appends total read depth (`$4 + $5`), removes uncovered positions (`sum == 0`), and writes `*_reduced.txt`.
+   * Runs `FastQC` on raw reads and trims adapters/low-quality bases (`-q 30 --length 50`) via `Trim Galore`.
+   * Aligns paired reads against `chrX` with `Bismark` using node-local `/tmp` scratch space (`--no_stream_converted`).
+   * Extracts whole-cytosine (`--CX`) methylation calls (`bismark_methylation_extractor` & `coverage2cytosine`) and generates sorted/indexed `.bam`/`.bai` files (`Samtools`).
+3. **`collect_cov` / `collect_bam` / `collect_singleread` / `collect_and_filter_cx`**: Organizes outputs into `cov/`, `bam/`, `singleread/`, and filters zero-coverage positions into `cx/*_reduced.txt`.
+4. **`calc_methylation`**: Filters forward-strand (`+`) cytosines with `cov > 100` to output `results/CpG_Meth.csv`, `results/CpG_cov.csv`, and CHH-based bisulfite conversion rates (`results/conversion.rate.csv`).
+5. **`plot_heatmap`**: Maps single-read `CpG_OT` calls to `TSDR_bisulfite_amplicon_CpG_id.csv` (filtering reads with `>3` missing sites) and renders methylation pattern heatmaps (`results/heatmaps/{sample}.png`).
+6. **`correct_against_sex`**: Adjusts female X-linked TSDR methylation values using `sex.csv` to produce `results/CpG_Meth_all_corrected_against_sex.csv`.
 
 ---
 
-## 🛠️ Troubleshooting
+## 🛠️ Troubleshooting & Notes
 
-* **Resuming Failed Runs:** If a job stops due to cluster limits or I/O errors, simply re-run `snakemake --cores 8 --resources bismark_slots=1`. Snakemake automatically skips completed samples.
-* **Logs:** Detailed execution logs for every run are stored in `.snakemake/log/`.
+* **Sample Naming Convention**: Sample IDs are parsed from the prefix before the first underscore (`_`) in `*_R1_001.fastq.gz` (e.g., `test-01_R1_001.fastq.gz` -> `test-01`). Avoid using underscores inside the sample ID prefix itself.
+* **Resuming Interrupted Runs**: Snakemake tracks completed outputs automatically. Re-run `snakemake --cores 8 --resources bismark_slots=1` after fixing any error to resume from the failed step.
+* **Execution Logs**: Detailed logs for every rule and run are saved in `.snakemake/log/`.
+
+
+## 🙏 Acknowledgements
+
+I would like to thank **Prof. Julia Polánsky** for her guidance, supervision, and continuous support. 
+I would like to thank **Dr. Christopher Kreßler** as well for his insightful discussions and valuable assistance. **Dr. Christopher** is in charge of the wet-lab experiments for *FOXP3* TSDR targeted amplicon bisulfite sequencing. His ongoing experimental work directly drove the continuous development, testing, and refinement of this pipeline.
