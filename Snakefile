@@ -1,13 +1,13 @@
 import glob
 import os
 
-# 自動偵測當前目錄下的樣本名稱（支援尚未移動的原始檔，也支援已經被移進樣本資料夾的檔案）
+#  Automatically detect sample names in the current directory (supports both unmoved raw files and files already moved into sample folders)
 raw_files = glob.glob("*_R1_001.fastq.gz") + glob.glob("*/*_R1_001.fastq.gz")
 SAMPLES = sorted(list(set(
     os.path.basename(f).split("_")[0] for f in raw_files
 )))
 
-# 排除結果資料夾名稱，確保不會誤判
+# Exclude output directory names to prevent misidentification
 EXCLUDE_DIRS = {"cov", "bam", "singleread", "cx"}
 SAMPLES = [s for s in SAMPLES if s not in EXCLUDE_DIRS]
 
@@ -19,7 +19,7 @@ rule all:
         expand("singleread/CpG_OT_{sample}_R1_001_val_1_bismark_bt2_pe.txt", sample=SAMPLES),
         expand("cx/{sample}_cytosine.cov.CX_report.txt_reduced.txt", sample=SAMPLES)
 
-# 步驟 1：建立各樣本資料夾並複製 fastq.gz（使用 cp 避免原始檔消失導致 Snakemake 重跑）
+# Create sample directories and copy fastq.gz (use cp to prevent Snakemake from re-running due to missing raw files)
 rule setup_sample_dir:
     input:
         r1 = "{sample}_R1_001.fastq.gz",
@@ -34,7 +34,7 @@ rule setup_sample_dir:
         cp -n {input.r2} {output.r2}
         """
 
-# 步驟 2：核心前處理、比對、甲基化提取與 BAM 排序索引（完整保留你的原始指令與順序）
+# Core preprocessing, alignment, methylation extraction, and BAM sorting/indexing (retaining your exact original commands and order)
 rule bismark_process:
     input:
         r1 = "{sample}/{sample}_R1_001.fastq.gz",
@@ -53,7 +53,7 @@ rule bismark_process:
         fastqc ./*fastq.gz
         trim_galore --cores 1 -q 30 --phred33 --length 50 --stringency 3 -e 0.1 --paired --fastqc -o ./ {wildcards.sample}_R1_001.fastq.gz {wildcards.sample}_R2_001.fastq.gz
         
-        # 先解壓並使用本機 /tmp，徹底避免 CephFS 串流讀取 .gz 造成 R1/R2 序列錯位
+        # Decompress first and use local /tmp to completely avoid R1/R2 read misalignment caused by streaming .gz files on CephFS
         gunzip -f {wildcards.sample}_R1_001_val_1.fq.gz {wildcards.sample}_R2_001_val_2.fq.gz
         mkdir -p /tmp/bismark_{wildcards.sample}
         bismark --no_stream_converted --temp_dir /tmp/bismark_{wildcards.sample} --genome ../../chrX -1 {wildcards.sample}_R1_001_val_1.fq -2 {wildcards.sample}_R2_001_val_2.fq
@@ -65,7 +65,7 @@ rule bismark_process:
         ls *.sort.bam | xargs -i samtools index {{}}
         """
 
-# 步驟 3：整理 cov 檔案並解壓縮
+# Step 3: Collect and decompress cov files
 rule collect_cov:
     input:
         "{sample}/{sample}_R1_001_val_1_bismark_bt2_pe.bismark.cov.gz"
@@ -78,7 +78,7 @@ rule collect_cov:
         gunzip -f cov/$(basename {input})
         """
 
-# 步驟 4：整理 bam 與 bai 檔案
+# Step 4: Collect bam and bai files
 rule collect_bam:
     input:
         bam = "{sample}/{sample}_R1_001_val_1_bismark_bt2_pe.sort.bam",
@@ -92,7 +92,7 @@ rule collect_bam:
         cp {input.bam} {input.bai} bam/
         """
 
-# 步驟 5：整理 singleread 檔案並解壓縮
+# Step 5: Collect and decompress singleread files
 rule collect_singleread:
     input:
         "{sample}/CpG_OT_{sample}_R1_001_val_1_bismark_bt2_pe.txt.gz"
@@ -105,7 +105,7 @@ rule collect_singleread:
         gunzip -f singleread/$(basename {input})
         """
 
-# 步驟 6：整理 cx 檔案、解壓縮並過濾 reads 為 0 的區域
+# Step 6: Collect and decompress cx files, and filter out regions with 0 reads
 rule collect_and_filter_cx:
     input:
         "{sample}/{sample}_cytosine.cov.CX_report.txt.gz"
